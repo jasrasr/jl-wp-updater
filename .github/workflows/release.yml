@@ -1,0 +1,49 @@
+name: Build and publish updater release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches plugin version
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          plugin_version="$(sed -n 's/^ *\* Version: *\([^ ]*\).*$/\1/p' jl-wp-updater.php | head -n 1)"
+          if [[ -z "$plugin_version" || "$tag_version" != "$plugin_version" ]]; then
+            echo "Tag ($GITHUB_REF_NAME) and plugin version ($plugin_version) must match."
+            exit 1
+          fi
+
+      - name: Build updater ZIP
+        shell: bash
+        run: |
+          git archive --format=zip --prefix=jl-wp-updater/ "${GITHUB_REF_NAME}" -o jl-wp-updater.zip jl-wp-updater.php README.md
+          unzip -l jl-wp-updater.zip
+          unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/jl-wp-updater.php$'
+          unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/README.md$'
+          if [[ "$(unzip -Z1 jl-wp-updater.zip | wc -l)" -ne 2 ]]; then
+            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
+            exit 1
+          fi
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "JL WP Updater ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            jl-wp-updater.zip

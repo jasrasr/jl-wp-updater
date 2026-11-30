@@ -26,6 +26,24 @@ Publish a stable release tagged with the version in the main plugin or theme fil
 
 Public release lookups use GitHub without authentication. Successful lookups are cached for 15 minutes. **Check now** bypasses that cache. Drafts, prereleases, and releases without the expected asset are skipped.
 
+## Release automation
+
+Once this workflow is merged into `main`, release a new updater version as follows:
+
+1. Update the `Version:` header in `jl-wp-updater.php`.
+2. Commit and push the version and code changes to `main`.
+3. Create and push the matching tag. For example, for version `1.1.2` in PowerShell:
+
+```powershell
+git add .
+git commit -m "Prepare updater version 1.1.2"
+git push
+git tag v1.1.2
+git push origin v1.1.2
+```
+
+Pushing a `v*` tag starts **Actions -> Build and publish updater release**. It verifies the tag against the plugin version, creates `jl-wp-updater.zip` containing exactly `jl-wp-updater/jl-wp-updater.php` and `jl-wp-updater/README.md`, and publishes a GitHub Release with generated notes and the ZIP. No personal access token or repository secret is required. Review the release and test the ZIP on the local WordPress site before using it in production.
+
 ## Build the updater ZIP
 
 From the updater repository, run:
