@@ -1,9 +1,16 @@
 name: Build and publish updater release
 
 on:
+  workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+
+concurrency:
+  group: plugin-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -12,38 +19,107 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out tagged source
+      - name: Check out release source
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Verify tag matches plugin version
+      - name: Resolve and validate release version
+        id: version
         shell: bash
         run: |
-          tag_version="${GITHUB_REF_NAME#v}"
-          plugin_version="$(sed -n 's/^ *\* Version: *\([^ ]*\).*$/\1/p' jl-wp-updater.php | head -n 1)"
-          if [[ -z "$plugin_version" || "$tag_version" != "$plugin_version" ]]; then
-            echo "Tag ($GITHUB_REF_NAME) and plugin version ($plugin_version) must match."
+          header_version="$(sed -n 's/^ *\* Version: *\([^ ]*\).*$/\1/p' jl-wp-updater.php | head -n 1)"
+          if [[ -z "$header_version" ]]; then
+            echo "Version header must be present."
             exit 1
           fi
+          if [[ ! "$header_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid stable version."
+            exit 1
+          fi
+          tag="v$header_version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Tag and version must match."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF_NAME" != main ]]; then
+            echo "Releases must originate from main or a version tag."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release already exists; skipping."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$(git rev-list -n 1 "$tag")" != "$(git rev-parse HEAD)" ]]; then
+              echo "Existing unpublished tag points to another commit; refusing to move it."
+              exit 1
+            fi
+          fi
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            latest=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+            if [[ -n "$latest" && "$latest" != "$tag" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n 1)" != "$tag" ]]; then
+              echo "Version is older than an existing tag; skipping."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Build updater ZIP
+        if: steps.version.outputs.publish == 'true'
         shell: bash
         run: |
-          git archive --format=zip --prefix=jl-wp-updater/ "${GITHUB_REF_NAME}" -o jl-wp-updater.zip jl-wp-updater.php README.md
+          git archive --format=zip --prefix=jl-wp-updater/ HEAD -o jl-wp-updater.zip jl-wp-updater.php README.md
           unzip -l jl-wp-updater.zip
           unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/jl-wp-updater.php$'
           unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/README.md$'
-          if [[ "$(unzip -Z1 jl-wp-updater.zip | wc -l)" -ne 2 ]]; then
+          if [[ "$(unzip -Z1 jl-wp-updater.zip | grep -v '/ )" -ne 2 ]]; then
             echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
             exit 1
           fi
 
       - name: Publish GitHub release
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "JL WP Updater ${GITHUB_REF_NAME#v}" \
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "JL WP Updater ${RELEASE_TAG#v}" \
+            --generate-notes \
+            jl-wp-updater.zip
+ | grep -v '/)" -ne 2 ]]; then
+            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
+            exit 1
+          fi
+
+      - name: Publish GitHub release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "JL WP Updater ${RELEASE_TAG#v}" \
+            --generate-notes \
+            jl-wp-updater.zip
+ | wc -l)" -ne 2 ]]; then
+            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
+            exit 1
+          fi
+
+      - name: Publish GitHub release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "JL WP Updater ${RELEASE_TAG#v}" \
             --generate-notes \
             jl-wp-updater.zip
