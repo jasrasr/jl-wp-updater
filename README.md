@@ -8,6 +8,8 @@ Manage updates for selected plugins and themes from public GitHub releases throu
 
 An item appears when its main plugin file or theme stylesheet declares an HTTPS GitHub repository in its `Update URI` header. The updater stays selected so it can receive its own updates. JL WP Plugins Pack and JL WP Theme Dark start selected when installed, including after upgrading from 1.1.0. You can deselect either on the settings page. Existing selections for other items carry forward. Use a single update provider for each managed item.
 
+Starting with 1.1.2, a dedicated hourly WP-Cron event checks only managed GitHub plugins and themes and updates their entries in the native WordPress update lists. Other plugins and themes retain their normal schedule. Actual execution depends on WP-Cron; GitHub rate-limit responses pause lookups for at least one hour (up to 24 hours), including manual checks. Check Now otherwise bypasses the normal lookup cache.
+
 New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
 
 ## Update artwork
@@ -28,21 +30,7 @@ Public release lookups use GitHub without authentication. Successful lookups are
 
 ## Release automation
 
-Once this workflow is merged into `main`, release a new updater version as follows:
-
-1. Update the `Version:` header in `jl-wp-updater.php`.
-2. Commit and push the version and code changes to `main`.
-3. Create and push the matching tag. For example, for version `1.1.2` in PowerShell:
-
-```powershell
-git add .
-git commit -m "Prepare updater version 1.1.2"
-git push
-git tag v1.1.2
-git push origin v1.1.2
-```
-
-Pushing a `v*` tag starts **Actions -> Build and publish updater release**. It verifies the tag against the plugin version, creates `jl-wp-updater.zip` containing exactly `jl-wp-updater/jl-wp-updater.php` and `jl-wp-updater/README.md`, and publishes a GitHub Release with generated notes and the ZIP. No personal access token or repository secret is required. Review the release and test the ZIP on the local WordPress site before using it in production.
+Bump the plugin version header, test changes, and merge into `main`. GitHub Actions validates the version and ZIP, creates the version tag and publishes a release if it does not already exist. Manual tag pushes and workflow dispatch remain supported. Verify the release and test the ZIP on a staging WordPress site before production.
 
 ## Build the updater ZIP
 
