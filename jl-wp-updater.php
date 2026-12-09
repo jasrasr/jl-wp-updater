@@ -2,7 +2,7 @@
 /**
  * Plugin Name: JL WP Updater
  * Description: Manage GitHub release updates for selected WordPress plugins and themes.
- * Version: 1.1.1
+ * Version: 1.1.2
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
@@ -18,14 +18,68 @@ final class JL_WP_Updater {
 	private const SELF = 'plugin:jl-wp-updater/jl-wp-updater.php';
 	private const PACK = 'plugin:jl-wp-plugins-pack/jl-wp-plugins-pack.php';
 	private const THEME = 'theme:jl-wp-theme-dark';
+	private const CRON = 'jl_wp_updater_hourly';
 	private const NONCE = 'jl_wp_updater';
 
 	public static function boot(): void {
+		add_action( 'init', [ self::class, 'schedule' ] );
+		add_action( self::CRON, [ self::class, 'hourly' ] );
 		add_filter( 'update_plugins_github.com', [ self::class, 'plugin_offer' ], 10, 3 );
 		add_filter( 'update_themes_github.com', [ self::class, 'theme_offer' ], 10, 3 );
 		add_filter( 'upgrader_source_selection', [ self::class, 'check_source' ], 10, 4 );
 		add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', [ self::class, 'menu' ] );
 		add_action( 'admin_post_jl_wp_updater', [ self::class, 'action' ] );
+	}
+
+
+	public static function schedule(): void {
+		if ( is_multisite() && ! is_main_site() ) {
+			return;
+		}
+		if ( ! wp_next_scheduled( self::CRON ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CRON );
+		}
+	}
+
+	public static function deactivate(): void {
+		wp_clear_scheduled_hook( self::CRON );
+	}
+
+	public static function hourly(): void {
+		if ( ( is_multisite() && ! is_main_site() ) || get_site_transient( 'jl_wp_updater_hourly_lock' ) ) {
+			return;
+		}
+		set_site_transient( 'jl_wp_updater_hourly_lock', 1, 10 * MINUTE_IN_SECONDS );
+		try {
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			$items = array_intersect_key( self::candidates( true ), array_flip( self::managed() ) );
+			foreach ( $items as $item ) {
+				if ( get_site_transient( 'jl_wp_updater_rate_backoff' ) ) {
+					break;
+				}
+				$release = self::release( $item );
+				if ( is_wp_error( $release ) ) {
+					continue;
+				}
+				$type = $item['type'];
+				$file = $item['file'];
+				$key = 'update_' . $type . 's';
+				$updates = get_site_transient( $key );
+				$updates = is_object( $updates ) ? clone $updates : new stdClass();
+				$offer = $release + [ $type => $file, 'new_version' => $release['version'] ];
+				$offer = 'plugin' === $type ? (object) $offer : $offer;
+				if ( version_compare( $release['version'], $item['version'], '>' ) ) {
+					$updates->response[ $file ] = $offer;
+					unset( $updates->no_update[ $file ] );
+				} else {
+					unset( $updates->response[ $file ] );
+					$updates->no_update[ $file ] = $offer;
+				}
+				set_site_transient( $key, $updates );
+			}
+		} finally {
+			delete_site_transient( 'jl_wp_updater_hourly_lock' );
+		}
 	}
 
 	private static function managed(): array {
@@ -52,9 +106,9 @@ final class JL_WP_Updater {
 		];
 	}
 
-	private static function candidates(): array {
+	private static function candidates( bool $background = false ): array {
 		$items = [];
-		if ( current_user_can( 'update_plugins' ) ) {
+		if ( $background || current_user_can( 'update_plugins' ) ) {
 			foreach ( get_plugins() as $file => $headers ) {
 				$item = self::item( 'plugin', $file, $headers );
 				if ( null !== $item ) {
@@ -62,7 +116,7 @@ final class JL_WP_Updater {
 				}
 			}
 		}
-		if ( current_user_can( 'update_themes' ) ) {
+		if ( $background || current_user_can( 'update_themes' ) ) {
 			foreach ( wp_get_themes() as $file => $theme ) {
 				$item = self::item( 'theme', $file, [
 					'Name' => $theme->get( 'Name' ), 'Version' => $theme->get( 'Version' ), 'UpdateURI' => $theme->get( 'UpdateURI' ) ?: '',
@@ -83,12 +137,19 @@ final class JL_WP_Updater {
 			return $cached;
 		}
 
+		if ( get_site_transient( 'jl_wp_updater_rate_backoff' ) ) {
+			return new WP_Error( 'jl_rate_limit', 'GitHub rate limit backoff is active.' );
+		}
 		$response = wp_safe_remote_get( 'https://api.github.com/repos/' . $repo . '/releases/latest', [
 			'timeout' => 8,
 			'limit_response_size' => 262144,
 			'headers' => [ 'Accept' => 'application/vnd.github+json' ],
 		] );
 		$status = wp_remote_retrieve_response_code( $response );
+		if ( 429 === $status || ( 403 === $status && '0' === (string) wp_remote_retrieve_header( $response, 'x-ratelimit-remaining' ) ) ) {
+			$delay = max( HOUR_IN_SECONDS, (int) wp_remote_retrieve_header( $response, 'x-ratelimit-reset' ) - time(), (int) wp_remote_retrieve_header( $response, 'retry-after' ) );
+			set_site_transient( 'jl_wp_updater_rate_backoff', 1, min( DAY_IN_SECONDS, $delay ) );
+		}
 		$data   = json_decode( wp_remote_retrieve_body( $response ), true );
 		$tag    = $data['tag_name'] ?? '';
 		$offer  = new WP_Error( 'jl_release', __( 'No stable release with the expected ZIP is available.', 'jl-wp-updater' ) );
@@ -277,4 +338,5 @@ final class JL_WP_Updater {
 	}
 }
 
+register_deactivation_hook( __FILE__, [ JL_WP_Updater::class, 'deactivate' ] );
 JL_WP_Updater::boot();
