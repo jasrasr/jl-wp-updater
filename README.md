@@ -1,6 +1,6 @@
 # JL WP Updater
 
-Manage updates for selected plugins and themes from public GitHub releases through WordPress.
+Manage updates for selected plugins and themes from public GitHub or Gitea releases through WordPress.
 
 1. Install and activate the updater ZIP as a regular WordPress plugin.
 2. Open **Tools → JL WP Updater**. On multisite, use **Network Admin → Settings → JL WP Updater**.
@@ -11,6 +11,16 @@ An item appears when its main plugin file or theme stylesheet declares an HTTPS 
 Starting with 1.1.2, a dedicated hourly WP-Cron event checks only managed GitHub plugins and themes and updates their entries in the native WordPress update lists. Other plugins and themes retain their normal schedule. Actual execution depends on WP-Cron; GitHub rate-limit responses pause lookups for at least one hour (up to 24 hours), including manual checks. Check Now otherwise bypasses the normal lookup cache.
 
 The settings table also shows when each managed release was published and when the updater last looked it up (shown in the site's date and time format; both read “—” when no valid release was found). New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
+
+## Gitea support (1.2.0)
+
+An item can also use an HTTPS Gitea repository in its `Update URI`, for example `https://git.jasr.cloud/jasrasr/JL-WP-Today-in-History`. The updater only contacts hostnames on an exact allowlist. The default is `git.jasr.cloud`. To change it, add this to `wp-config.php`, using a comma-separated list of exact hostnames:
+
+```php
+define( 'JL_WP_UPDATER_GITEA_HOSTS', 'git.jasr.cloud' );
+```
+
+Release rules match GitHub: a stable release tagged like `v1.0.0` with a ZIP named after the installed directory. The repository must be public, because lookups are anonymous. Lookups use `/api/v1/repos/<owner>/<repo>/releases/latest`. A rate-limit response (HTTP 429) pauses lookups for that host only. GitHub-hosted items are unaffected.
 
 ## Update artwork
 
