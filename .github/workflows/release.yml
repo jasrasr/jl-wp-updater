@@ -78,37 +78,7 @@ jobs:
           unzip -l jl-wp-updater.zip
           unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/jl-wp-updater.php$'
           unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/README.md$'
-          if [[ "$(unzip -Z1 jl-wp-updater.zip | grep -v '/ )" -ne 2 ]]; then
-            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
-            exit 1
-          fi
-
-      - name: Publish GitHub release
-        if: steps.version.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-            --title "JL WP Updater ${RELEASE_TAG#v}" \
-            --generate-notes \
-            jl-wp-updater.zip
- | grep -v '/)" -ne 2 ]]; then
-            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
-            exit 1
-          fi
-
-      - name: Publish GitHub release
-        if: steps.version.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-            --title "JL WP Updater ${RELEASE_TAG#v}" \
-            --generate-notes \
-            jl-wp-updater.zip
- | wc -l)" -ne 2 ]]; then
+          if [[ "$(unzip -Z1 jl-wp-updater.zip | grep -v '/$' | wc -l)" -ne 2 ]]; then
             echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
             exit 1
           fi
