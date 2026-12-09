@@ -12,6 +12,20 @@ Starting with 1.1.2, a dedicated hourly WP-Cron event checks only managed GitHub
 
 New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
 
+## Gitea support (1.1.3)
+
+For a Gitea instance hosted at the root of an HTTPS domain, add an explicit trusted hostname to your site's private wp-config.php, before WordPress loads. Example (replace the hostname):
+
+```php
+define( 'JL_WP_UPDATER_GITEA_HOSTS', [
+    'git.example.com' => '',
+] );
+```
+
+For a private repository, replace the empty string with a dedicated read-only repository token, preferably loaded from a server environment variable. Never commit tokens or paste them into Update URI headers. Set the managed plugin's Update URI (or theme's Update URI in style.css) to its HTTPS Gitea repository URL. Publish a stable version tag with the same install ZIP name and layout as on GitHub, then select the item in JL WP Updater and use Check Now. Both providers share the hourly schedule. Gitea requests use HTTPS, explicitly configured hosts and no redirects; private asset downloads require the instance to accept token authentication directly on its release download URL. Subpath installations, redirected object-storage downloads, private GitHub repositories, and nonstandard ports are not supported in this initial implementation.
+
+Before merging or deploying, test public and private release discovery, token-authenticated ZIP download, invalid tokens, mismatched ZIP rejection, and unchanged GitHub behavior on a staging WordPress installation. Gitea Actions release packaging is separate from the GitHub workflow and must be configured on the Gitea instance.
+
 ## Update artwork
 
 The root `assets/` folder contains `icon-128x128.png` and `icon-256x256.png` for Git Updater update notices and the View details window. The icons use the site's blue and red JL logo as their color and shape reference.
