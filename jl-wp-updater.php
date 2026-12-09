@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: JL WP Updater
- * Description: Manage GitHub release updates for selected WordPress plugins and themes.
- * Version: 1.1.2
+ * Description: Manage GitHub and Gitea release updates for selected WordPress plugins and themes.
+ * Version: 1.1.3
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
@@ -21,7 +21,24 @@ final class JL_WP_Updater {
 	private const CRON = 'jl_wp_updater_hourly';
 	private const NONCE = 'jl_wp_updater';
 
+	private static function gitea_hosts(): array {
+		$hosts = defined( 'JL_WP_UPDATER_GITEA_HOSTS' ) ? JL_WP_UPDATER_GITEA_HOSTS : [];
+		return is_array( $hosts ) ? array_filter( $hosts, static function ( $host ) {
+			return is_string( $host ) && preg_match( '/^[a-z0-9][a-z0-9.-]*$/D', $host ) && 'github.com' !== $host;
+		}, ARRAY_FILTER_USE_KEY ) : [];
+	}
+
+	private static function token( string $host ): string {
+		$value = self::gitea_hosts()[ $host ] ?? '';
+		return is_string( $value ) && ! preg_match( '/[\r\n]/', $value ) ? $value : '';
+	}
+
 	public static function boot(): void {
+		foreach ( self::gitea_hosts() as $host => $unused ) {
+			add_filter( 'update_plugins_' . $host, [ self::class, 'plugin_offer' ], 10, 3 );
+			add_filter( 'update_themes_' . $host, [ self::class, 'theme_offer' ], 10, 3 );
+		}
+		add_filter( 'upgrader_pre_download', [ self::class, 'gitea_download' ], 10, 4 );
 		add_action( 'init', [ self::class, 'schedule' ] );
 		add_action( self::CRON, [ self::class, 'hourly' ] );
 		add_filter( 'update_plugins_github.com', [ self::class, 'plugin_offer' ], 10, 3 );
@@ -54,9 +71,6 @@ final class JL_WP_Updater {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			$items = array_intersect_key( self::candidates( true ), array_flip( self::managed() ) );
 			foreach ( $items as $item ) {
-				if ( get_site_transient( 'jl_wp_updater_rate_backoff' ) ) {
-					break;
-				}
 				$release = self::release( $item );
 				if ( is_wp_error( $release ) ) {
 					continue;
@@ -97,12 +111,13 @@ final class JL_WP_Updater {
 		if ( ! preg_match( '/^[a-z0-9][a-z0-9_-]*$/D', $slug )
 			|| ( 'plugin' === $type && ! preg_match( '/^[a-zA-Z0-9_-]+\.php$/D', $entry ) )
 			|| ( 'plugin' === $type && $file !== "$slug/$entry" )
-			|| ! preg_match( '~^https://github\.com/([a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)/?$~D', $headers['UpdateURI'] ?? '', $repo ) ) {
+			|| ! preg_match( '~^https://([a-z0-9.-]+)/([a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)/?$~D', $headers['UpdateURI'] ?? '', $repo )
+			|| ( 'github.com' !== $repo[1] && ! array_key_exists( $repo[1], self::gitea_hosts() ) ) ) {
 			return null;
 		}
 		return [
 			'type' => $type, 'file' => $file, 'slug' => $slug, 'entry' => $entry,
-			'repo' => $repo[1], 'name' => $headers['Name'] ?? $slug, 'version' => $headers['Version'] ?? '',
+			'host' => $repo[1], 'repo' => $repo[2], 'name' => $headers['Name'] ?? $slug, 'version' => $headers['Version'] ?? '',
 		];
 	}
 
@@ -130,6 +145,9 @@ final class JL_WP_Updater {
 	}
 
 	private static function release( array $item, bool $refresh = false ) {
+		if ( 'github.com' !== $item['host'] ) {
+			return self::gitea_release( $item, $refresh );
+		}
 		$repo = $item['repo'];
 		$slug = $item['slug'];
 		$key  = 'jl_wp_release_' . md5( strtolower( $repo ) . ':' . $slug );
@@ -173,6 +191,91 @@ final class JL_WP_Updater {
 		}
 		set_site_transient( $key, $offer, is_wp_error( $offer ) ? 300 : 900 );
 		return $offer;
+	}
+
+
+	private static function gitea_release( array $item, bool $refresh ) {
+		$host = $item['host'];
+		$base = 'https://' . $host . '/' . $item['repo'];
+		$key = 'jl_wp_gitea_' . md5( $base . ':' . $item['slug'] );
+		if ( ! $refresh && false !== ( $cached = get_site_transient( $key ) ) ) {
+			return $cached;
+		}
+		$backoff = 'jl_wp_gitea_backoff_' . md5( $host );
+		if ( get_site_transient( $backoff ) ) {
+			return new WP_Error( 'jl_gitea_rate', 'Gitea rate-limit backoff is active.' );
+		}
+		$headers = [ 'Accept' => 'application/json' ];
+		$token = self::token( $host );
+		if ( '' !== $token ) {
+			$headers['Authorization'] = 'token ' . $token;
+		}
+		$response = wp_safe_remote_get( 'https://' . $host . '/api/v1/repos/' . $item['repo'] . '/releases/latest', [
+			'headers' => $headers, 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 262144,
+		] );
+		$status = wp_remote_retrieve_response_code( $response );
+		if ( 429 === $status ) {
+			set_site_transient( $backoff, 1, max( HOUR_IN_SECONDS, min( DAY_IN_SECONDS, (int) wp_remote_retrieve_header( $response, 'retry-after' ) ) ) );
+		}
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+		$tag = $data['tag_name'] ?? '';
+		$offer = new WP_Error( 'jl_gitea_release', 'No stable Gitea release with the expected ZIP is available.' );
+		if ( is_wp_error( $response ) ) {
+			$offer = $response;
+		} elseif ( 200 !== $status ) {
+			$offer = new WP_Error( 'jl_gitea_http', sprintf( 'Gitea returned HTTP %d.', $status ) );
+		} elseif ( empty( $data['draft'] ) && empty( $data['prerelease'] ) && is_string( $tag ) && preg_match( '/^v?(\d+\.\d+\.\d+)$/D', $tag, $version ) ) {
+			$package = $base . '/releases/download/' . $tag . '/' . $item['slug'] . '.zip';
+			foreach ( (array) ( $data['assets'] ?? [] ) as $asset ) {
+				if ( ( $asset['name'] ?? '' ) !== $item['slug'] . '.zip' || ( $asset['browser_download_url'] ?? '' ) !== $package ) {
+					continue;
+				}
+				$offer = [ 'slug' => $item['slug'], 'version' => $version[1], 'url' => $base . '/releases/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true ];
+				break;
+			}
+		}
+		set_site_transient( $key, $offer, is_wp_error( $offer ) ? 300 : 900 );
+		return $offer;
+	}
+
+	public static function gitea_download( $reply, $package, $upgrader, $context ) {
+		if ( false !== $reply || ! is_string( $package ) || ! is_array( $context ) || 'update' !== ( $context['action'] ?? '' ) ) {
+			return $reply;
+		}
+		$type = $context['type'] ?? '';
+		$file = $context[$type] ?? '';
+		if ( ! in_array( $type, [ 'plugin', 'theme' ], true ) || ! is_string( $file ) || ! in_array( "$type:$file", self::managed(), true ) ) {
+			return $reply;
+		}
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		$items = self::candidates( true );
+		$item = $items["$type:$file"] ?? null;
+		if ( ! $item || 'github.com' === $item['host'] ) {
+			return $reply;
+		}
+		$release = self::release( $item );
+		if ( is_wp_error( $release ) || $package !== $release['package'] ) {
+			return new WP_Error( 'jl_gitea_package', 'Gitea download does not match the configured release.' );
+		}
+		$headers = [];
+		$token = self::token( $item['host'] );
+		if ( '' !== $token ) {
+			$headers['Authorization'] = 'token ' . $token;
+		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		$tmp = wp_tempnam( $item['slug'] . '.zip' );
+		if ( ! $tmp ) {
+			return new WP_Error( 'jl_gitea_temp', 'Could not create a temporary ZIP.' );
+		}
+		$response = wp_safe_remote_get( $package, [
+			'headers' => $headers, 'timeout' => 60, 'redirection' => 0,
+			'stream' => true, 'filename' => $tmp, 'limit_response_size' => 52428800,
+		] );
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+			wp_delete_file( $tmp );
+			return new WP_Error( 'jl_gitea_download', 'Gitea ZIP download failed. Verify repository access and direct downloads.' );
+		}
+		return $tmp;
 	}
 
 	public static function plugin_offer( $update, array $headers, string $file ) {
@@ -239,19 +342,19 @@ final class JL_WP_Updater {
 		$managed = self::managed();
 		?>
 		<div class="wrap"><h1>JL WP Updater</h1>
-		<p><?php esc_html_e( 'Choose which installed plugins and themes to update from their GitHub releases. Only items with a GitHub Update URI are listed.', 'jl-wp-updater' ); ?></p>
+		<p><?php esc_html_e( 'Choose which installed plugins and themes to update from their GitHub or configured Gitea releases.', 'jl-wp-updater' ); ?></p>
 		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
 		<?php wp_nonce_field( self::NONCE ); ?>
 		<input type="hidden" name="action" value="jl_wp_updater">
 		<table class="widefat striped">
-		<thead><tr><th scope="col"><?php esc_html_e( 'Manage', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Plugin or theme', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Installed', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'GitHub release', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Action', 'jl-wp-updater' ); ?></th></tr></thead>
+		<thead><tr><th scope="col"><?php esc_html_e( 'Manage', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Plugin or theme', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Installed', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Repository release', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Action', 'jl-wp-updater' ); ?></th></tr></thead>
 		<tbody>
 		<?php foreach ( self::candidates() as $id => $item ) :
 			$enabled = in_array( $id, $managed, true );
 			$release = $enabled ? self::release( $item ) : null;
 			?>
 			<tr><td><input type="checkbox" name="managed[]" value="<?php echo esc_attr( $id ); ?>" aria-label="<?php echo esc_attr( $item['name'] ); ?>" <?php checked( $enabled ); ?> <?php disabled( self::SELF === $id ); ?>></td>
-			<td><strong><?php echo esc_html( $item['name'] ); ?></strong><br><a href="<?php echo esc_url( 'https://github.com/' . $item['repo'] ); ?>"><?php echo esc_html( $item['repo'] ); ?></a></td>
+			<td><strong><?php echo esc_html( $item['name'] ); ?></strong><br><a href="<?php echo esc_url( 'https://' . $item['host'] . '/' . $item['repo'] ); ?>"><?php echo esc_html( $item['repo'] ); ?></a></td>
 			<td><?php echo esc_html( $item['version'] ); ?></td>
 			<td><?php echo esc_html( is_wp_error( $release ) ? $release->get_error_message() : ( $release['version'] ?? '—' ) ); ?></td>
 			<td><?php if ( is_array( $release ) && $item['version'] === $release['version'] ) : ?>
