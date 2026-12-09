@@ -2,7 +2,7 @@
 /**
  * Plugin Name: JL WP Updater
  * Description: Manage GitHub release updates for selected WordPress plugins and themes.
- * Version: 1.1.2
+ * Version: 1.1.3
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
@@ -167,7 +167,8 @@ final class JL_WP_Updater {
 				if ( ! is_string( $download ) || 0 !== strcasecmp( $download, $package ) || 'uploaded' !== ( $asset['state'] ?? '' ) ) {
 					continue;
 				}
-				$offer = [ 'slug' => $slug, 'version' => $version[1], 'url' => $url . '/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true ];
+				$published = is_string( $data['published_at'] ?? null ) ? (int) strtotime( $data['published_at'] ) : 0;
+				$offer = [ 'slug' => $slug, 'version' => $version[1], 'url' => $url . '/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true, 'jl_published' => $published, 'jl_checked' => time() ];
 				break;
 			}
 		}
@@ -244,7 +245,7 @@ final class JL_WP_Updater {
 		<?php wp_nonce_field( self::NONCE ); ?>
 		<input type="hidden" name="action" value="jl_wp_updater">
 		<table class="widefat striped">
-		<thead><tr><th scope="col"><?php esc_html_e( 'Manage', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Plugin or theme', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Installed', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'GitHub release', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Action', 'jl-wp-updater' ); ?></th></tr></thead>
+		<thead><tr><th scope="col"><?php esc_html_e( 'Manage', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Plugin or theme', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Installed', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'GitHub release', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Released', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Last checked', 'jl-wp-updater' ); ?></th><th scope="col"><?php esc_html_e( 'Action', 'jl-wp-updater' ); ?></th></tr></thead>
 		<tbody>
 		<?php foreach ( self::candidates() as $id => $item ) :
 			$enabled = in_array( $id, $managed, true );
@@ -254,6 +255,8 @@ final class JL_WP_Updater {
 			<td><strong><?php echo esc_html( $item['name'] ); ?></strong><br><a href="<?php echo esc_url( 'https://github.com/' . $item['repo'] ); ?>"><?php echo esc_html( $item['repo'] ); ?></a></td>
 			<td><?php echo esc_html( $item['version'] ); ?></td>
 			<td><?php echo esc_html( is_wp_error( $release ) ? $release->get_error_message() : ( $release['version'] ?? '—' ) ); ?></td>
+			<td><?php echo esc_html( is_array( $release ) && ! empty( $release['jl_published'] ) ? wp_date( get_option( 'date_format' ), (int) $release['jl_published'] ) : '—' ); ?></td>
+			<td><?php echo esc_html( is_array( $release ) && ! empty( $release['jl_checked'] ) ? wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $release['jl_checked'] ) : '—' ); ?></td>
 			<td><?php if ( is_array( $release ) && $item['version'] === $release['version'] ) : ?>
 				<button class="button" name="operation" value="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Reinstall current version', 'jl-wp-updater' ); ?></button>
 			<?php endif; ?></td></tr>

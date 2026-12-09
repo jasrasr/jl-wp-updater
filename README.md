@@ -10,7 +10,7 @@ An item appears when its main plugin file or theme stylesheet declares an HTTPS 
 
 Starting with 1.1.2, a dedicated hourly WP-Cron event checks only managed GitHub plugins and themes and updates their entries in the native WordPress update lists. Other plugins and themes retain their normal schedule. Actual execution depends on WP-Cron; GitHub rate-limit responses pause lookups for at least one hour (up to 24 hours), including manual checks. Check Now otherwise bypasses the normal lookup cache.
 
-New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
+The settings table also shows when each managed release was published and when the updater last looked it up (shown in the site's date and time format; both read “—” when no valid release was found). New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
 
 ## Update artwork
 
