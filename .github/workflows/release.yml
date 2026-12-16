@@ -63,44 +63,10 @@ jobs:
             fi
           fi
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            latest="$(git tag --list | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
+            latest="$(git tag --list | awk '/^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/' | sort -V | tail -n 1)"
             if [[ -n "$latest" && "$latest" != "$tag" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n 1)" != "$tag" ]]; then
               echo "::error file=jl-wp-updater.php::Version $header_version is older than $latest. Bump Version before publishing."
               exit 1
-            fi
-          fi
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Build updater ZIP
-        if: steps.version.outputs.publish == 'true'
-        shell: bash
-        run: |
-          git archive --format=zip --prefix=jl-wp-updater/ HEAD -o jl-wp-updater.zip jl-wp-updater.php README.md
-          unzip -l jl-wp-updater.zip
-          unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/jl-wp-updater.php$'
-          unzip -Z1 jl-wp-updater.zip | grep -q '^jl-wp-updater/README.md$'
-          if [[ "$(unzip -Z1 jl-wp-updater.zip | grep -v '/$' | wc -l)" -ne 2 ]]; then
-            echo 'The updater ZIP must contain exactly the PHP file and README in the expected folder.'
-            exit 1
-          fi
-
-      - name: Publish GitHub release
-        if: steps.version.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-            --title "JL WP Updater ${RELEASE_TAG#v}" \
-            --generate-notes \
-            jl-wp-updater.zip
- | sort -V | tail -n 1)"
-            if [[ -n "$latest" && "$latest" != "$tag" && "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n 1)" != "$tag" ]]; then
-              echo "Version is older than an existing tag; skipping."
-              echo "publish=false" >> "$GITHUB_OUTPUT"
-              exit 0
             fi
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
