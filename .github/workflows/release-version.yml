@@ -36,7 +36,7 @@ jobs:
             echo "::error file=jl-wp-updater.php::Use a single stable X.Y.Z Version header."
             exit 1
           fi
-          latest="$(git tag --list | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -n 1)"
+          latest="$(git tag --list | awk '/^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/' | sort -V | tail -n 1)"
           floor="$(printf '%s\n%s\n' "$base" "${latest#v}" | sort -V | tail -n 1)"
           if [[ "$candidate" == "$floor" || "$(printf '%s\n%s\n' "$floor" "$candidate" | sort -V | tail -n 1)" != "$candidate" ]] ||
              git show-ref --verify --quiet "refs/tags/v$candidate"; then
