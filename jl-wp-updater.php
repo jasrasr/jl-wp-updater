@@ -303,9 +303,10 @@ final class JL_WP_Updater {
 			wp_die( esc_html__( 'Access denied.', 'jl-wp-updater' ), '', [ 'response' => 403 ] );
 		}
 		$managed = self::managed();
+		$repositories = self::repositories();
 		?>
 		<div class="wrap"><h1>JL WP Updater</h1>
-		<p><?php esc_html_e( 'Choose which installed plugins and themes to update from their GitHub or Gitea releases. Only items with a GitHub or allowlisted Gitea Update URI are listed.', 'jl-wp-updater' ); ?></p>
+		<p><?php esc_html_e( 'Choose which installed plugins and themes to update from their GitHub or Gitea releases. Items can declare an Update URI or use a repository configured below.', 'jl-wp-updater' ); ?></p>
 		<h2><?php esc_html_e( 'Add an installed plugin repository', 'jl-wp-updater' ); ?></h2>
 		<p><?php esc_html_e( 'Use this for an installed plugin that does not declare an Update URI. The repository must be public and use a stable release ZIP named after the installed plugin directory.', 'jl-wp-updater' ); ?></p>
 		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
@@ -340,6 +341,9 @@ final class JL_WP_Updater {
 			<td><?php echo esc_html( is_array( $release ) && ! empty( $release['jl_checked'] ) ? wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $release['jl_checked'] ) : '—' ); ?></td>
 			<td><?php if ( is_array( $release ) && $item['version'] === $release['version'] ) : ?>
 				<button class="button" name="operation" value="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Reinstall current version', 'jl-wp-updater' ); ?></button>
+			<?php endif; ?>
+			<?php if ( 'plugin' === $item['type'] && isset( $repositories[ $item['file'] ] ) ) : ?>
+				<button class="button" name="operation" value="<?php echo esc_attr( 'remove_repository:' . $item['file'] ); ?>"><?php esc_html_e( 'Remove repository', 'jl-wp-updater' ); ?></button>
 			<?php endif; ?></td></tr>
 		<?php endforeach; ?>
 		</tbody></table>

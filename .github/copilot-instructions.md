@@ -33,8 +33,11 @@ npm, PHPUnit, or project test/lint configuration.
   package validation.
 - `candidates()` discovers installed plugins and themes whose main file or
   stylesheet has an HTTPS `Update URI` for GitHub or an exact allowlisted
-  Gitea host. `gitea_hosts()` reads the optional
-  `JL_WP_UPDATER_GITEA_HOSTS` comma-separated `wp-config.php` constant.
+  Gitea host. Installed plugins can also be mapped to a repository from the
+  settings page; those mappings are stored in the network-wide
+  `jl_wp_updater_repositories_v1` option and override the plugin's `Update URI`.
+  `gitea_hosts()` reads the optional `JL_WP_UPDATER_GITEA_HOSTS`
+  comma-separated `wp-config.php` constant.
 - `release()` is the provider boundary. It calls the public GitHub or Gitea
   latest-release endpoint, accepts only stable `X.Y.Z`/`vX.Y.Z` releases with
   the expected `<installed-directory>.zip` asset, and stores results in site
@@ -66,6 +69,10 @@ npm, PHPUnit, or project test/lint configuration.
 - A managed item is identified as `plugin:<plugin-file>` or
   `theme:<theme-directory>`. Keep this identity consistent across discovery,
   selections, cron filtering, update offers, and reinstall handling.
+- Repository mappings are for installed plugins only. Adding a mapping makes
+  the plugin a candidate; the administrator must still select it and click
+  `Save managed updates`. The mapped URL must pass the same HTTPS GitHub or
+  allowlisted Gitea validation as an `Update URI`.
 - Release assets must be named after the installed directory and contain one
   top-level directory with the expected main PHP file or `style.css`. The
   embedded version must equal the release version; do not use the repository

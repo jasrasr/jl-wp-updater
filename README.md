@@ -22,6 +22,10 @@ define( 'JL_WP_UPDATER_GITEA_HOSTS', 'git.jasr.cloud' );
 
 Release rules match GitHub: a stable release tagged like `v1.0.0` with a ZIP named after the installed directory. The repository must be public, because lookups are anonymous. Lookups use `/api/v1/repos/<owner>/<repo>/releases/latest`. A rate-limit response (HTTP 429) pauses lookups for that host only. GitHub-hosted items are unaffected.
 
+## Add an installed plugin repository
+
+The updater settings page can associate a public GitHub or allowlisted Gitea repository with an installed plugin that does not declare an `Update URI`. Choose the installed plugin and enter its repository URL under **Add an installed plugin repository**. The repository must publish a stable release with a ZIP named after the installed plugin directory, and the ZIP must contain the expected plugin file and matching version.
+
 ## Update artwork
 
 The root `assets/` folder contains `icon-128x128.png` and `icon-256x256.png` for Git Updater update notices and the View details window. The icons use the site's blue and red JL logo as their color and shape reference.
