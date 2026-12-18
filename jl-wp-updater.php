@@ -2,7 +2,7 @@
 /**
  * Plugin Name: JL WP Updater
  * Description: Manage GitHub and Gitea release updates for selected WordPress plugins and themes.
- * Version: 1.2.0
+ * Version: 1.2.1
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
@@ -15,6 +15,7 @@ defined( 'ABSPATH' ) || exit;
 final class JL_WP_Updater {
 	private const OPTION = 'jl_wp_updater_managed_v2';
 	private const LEGACY_OPTION = 'jl_wp_updater_managed';
+	private const REPOSITORIES = 'jl_wp_updater_repositories_v1';
 	private const SELF = 'plugin:jl-wp-updater/jl-wp-updater.php';
 	private const PACK = 'plugin:jl-wp-plugins-pack/jl-wp-plugins-pack.php';
 	private const THEME = 'theme:jl-wp-theme-dark';
@@ -95,6 +96,14 @@ final class JL_WP_Updater {
 		return array_unique( array_merge( [ self::SELF ], (array) $selected ) );
 	}
 
+	private static function repositories(): array {
+		$repositories = get_site_option( self::REPOSITORIES, [] );
+		if ( ! is_array( $repositories ) ) {
+			return [];
+		}
+		return array_filter( $repositories, 'is_string' );
+	}
+
 	/**
 	 * Exact Gitea hostnames the updater may contact. Defaults to git.jasr.cloud.
 	 * Override in wp-config.php with a comma-separated list:
@@ -136,6 +145,14 @@ final class JL_WP_Updater {
 		];
 	}
 
+	private static function plugin_item( string $file, array $headers ): ?array {
+		$repositories = self::repositories();
+		if ( isset( $repositories[ $file ] ) ) {
+			$headers['UpdateURI'] = $repositories[ $file ];
+		}
+		return self::item( 'plugin', $file, $headers );
+	}
+
 	/** GitHub keeps its original backoff key so existing backoffs stay valid; each Gitea host has its own. */
 	private static function backoff_key( string $host ): string {
 		return 'github.com' === $host ? 'jl_wp_updater_rate_backoff' : 'jl_wp_updater_rate_backoff_' . md5( $host );
@@ -145,7 +162,7 @@ final class JL_WP_Updater {
 		$items = [];
 		if ( $background || current_user_can( 'update_plugins' ) ) {
 			foreach ( get_plugins() as $file => $headers ) {
-				$item = self::item( 'plugin', $file, $headers );
+				$item = self::plugin_item( $file, $headers );
 				if ( null !== $item ) {
 					$items[ 'plugin:' . $file ] = $item;
 				}
@@ -220,7 +237,12 @@ final class JL_WP_Updater {
 	}
 
 	public static function plugin_offer( $update, array $headers, string $file ) {
-		return self::offer( $update, 'plugin', $headers, $file );
+		$item = self::plugin_item( $file, $headers );
+		if ( null === $item || ! in_array( 'plugin:' . $file, self::managed(), true ) ) {
+			return $update;
+		}
+		$release = self::release( $item );
+		return is_wp_error( $release ) ? $update : $release + [ 'plugin' => $file ];
 	}
 
 	public static function theme_offer( $update, array $headers, string $file ) {
@@ -284,6 +306,22 @@ final class JL_WP_Updater {
 		?>
 		<div class="wrap"><h1>JL WP Updater</h1>
 		<p><?php esc_html_e( 'Choose which installed plugins and themes to update from their GitHub or Gitea releases. Only items with a GitHub or allowlisted Gitea Update URI are listed.', 'jl-wp-updater' ); ?></p>
+		<h2><?php esc_html_e( 'Add an installed plugin repository', 'jl-wp-updater' ); ?></h2>
+		<p><?php esc_html_e( 'Use this for an installed plugin that does not declare an Update URI. The repository must be public and use a stable release ZIP named after the installed plugin directory.', 'jl-wp-updater' ); ?></p>
+		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
+		<?php wp_nonce_field( self::NONCE ); ?>
+		<input type="hidden" name="action" value="jl_wp_updater">
+		<label for="jl-wp-updater-plugin"><?php esc_html_e( 'Installed plugin', 'jl-wp-updater' ); ?></label>
+		<select id="jl-wp-updater-plugin" name="repository_plugin" required>
+		<option value=""><?php esc_html_e( 'Select a plugin', 'jl-wp-updater' ); ?></option>
+		<?php foreach ( get_plugins() as $file => $headers ) : ?>
+			<option value="<?php echo esc_attr( $file ); ?>"><?php echo esc_html( ( $headers['Name'] ?? $file ) . ' (' . $file . ')' ); ?></option>
+		<?php endforeach; ?>
+		</select>
+		<label for="jl-wp-updater-repository"><?php esc_html_e( 'Public repository URL', 'jl-wp-updater' ); ?></label>
+		<input id="jl-wp-updater-repository" type="url" name="repository_url" class="regular-text" placeholder="https://github.com/owner/repository" required>
+		<button class="button" name="operation" value="add_repository"><?php esc_html_e( 'Add repository', 'jl-wp-updater' ); ?></button>
+		</form>
 		<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
 		<?php wp_nonce_field( self::NONCE ); ?>
 		<input type="hidden" name="action" value="jl_wp_updater">
@@ -319,7 +357,22 @@ final class JL_WP_Updater {
 		$operation = isset( $_POST['operation'] ) && is_string( $_POST['operation'] ) ? sanitize_text_field( wp_unslash( $_POST['operation'] ) ) : '';
 		$items     = self::candidates();
 		$managed   = self::managed();
-		if ( 'save' === $operation ) {
+		if ( 'add_repository' === $operation ) {
+			$file = isset( $_POST['repository_plugin'] ) && is_string( $_POST['repository_plugin'] ) ? sanitize_text_field( wp_unslash( $_POST['repository_plugin'] ) ) : '';
+			$url  = isset( $_POST['repository_url'] ) && is_string( $_POST['repository_url'] ) ? esc_url_raw( wp_unslash( $_POST['repository_url'] ) ) : '';
+			$plugins = get_plugins();
+			if ( ! isset( $plugins[ $file ] ) || null === self::parse_update_uri( $url ) ) {
+				wp_die( esc_html__( 'Choose an installed plugin and a supported HTTPS GitHub or allowlisted Gitea repository URL.', 'jl-wp-updater' ), '', [ 'response' => 400 ] );
+			}
+			$repositories         = self::repositories();
+			$repositories[ $file ] = $url;
+			update_site_option( self::REPOSITORIES, $repositories );
+		} elseif ( 0 === strpos( $operation, 'remove_repository:' ) ) {
+			$file = substr( $operation, strlen( 'remove_repository:' ) );
+			$repositories = self::repositories();
+			unset( $repositories[ $file ] );
+			update_site_option( self::REPOSITORIES, $repositories );
+		} elseif ( 'save' === $operation ) {
 			$submitted = isset( $_POST['managed'] ) && is_array( $_POST['managed'] ) ? wp_unslash( $_POST['managed'] ) : [];
 			$selected  = array_intersect( array_keys( $items ), array_filter( $submitted, 'is_string' ) );
 			update_site_option( self::OPTION, array_values( array_unique( array_merge( array_diff( $managed, array_keys( $items ) ), $selected ) ) ) );
