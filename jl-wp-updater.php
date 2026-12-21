@@ -333,6 +333,75 @@ final class JL_WP_Updater {
 		return $result;
 	}
 
+	/** Fetches and lightly formats the repository README for the details modal; cached for an hour, empty on any failure. */
+	private static function readme_html( array $item ): string {
+		$github = 'github.com' === $item['host'];
+		$key    = 'jl_wp_readme_' . md5( $item['host'] . ':' . strtolower( $item['repo'] ) );
+		$text   = get_site_transient( $key );
+		if ( false === $text ) {
+			$url      = $github ? 'https://api.github.com/repos/' . $item['repo'] . '/readme' : 'https://' . $item['host'] . '/api/v1/repos/' . $item['repo'] . '/raw/README.md';
+			$response = wp_safe_remote_get( $url, [
+				'timeout' => 5,
+				'limit_response_size' => 65536,
+				'headers' => [ 'Accept' => $github ? 'application/vnd.github.raw' : 'text/plain' ],
+			] );
+			$text = ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ? substr( (string) wp_remote_retrieve_body( $response ), 0, 6000 ) : '';
+			set_site_transient( $key, $text, '' === $text ? 300 : HOUR_IN_SECONDS );
+		}
+		if ( '' === trim( (string) $text ) ) {
+			return '';
+		}
+
+		$html = '';
+		$list = '';
+		$code = false;
+		$para = [];
+		$flush = static function () use ( &$html, &$list, &$para ) {
+			if ( $para ) {
+				$html .= '<p>' . implode( ' ', $para ) . '</p>';
+				$para = [];
+			}
+			if ( '' !== $list ) {
+				$html .= '</' . $list . '>';
+				$list = '';
+			}
+		};
+		$inline = static fn( string $line ): string => (string) preg_replace( '/`([^`]+)`/', '<code>$1</code>', esc_html( $line ) );
+		foreach ( preg_split( '/\r\n|\r|\n/', (string) $text ) as $line ) {
+			if ( preg_match( '/^\s*```/', $line ) ) {
+				$flush();
+				$html .= $code ? '</code></pre>' : '<pre><code>';
+				$code  = ! $code;
+				continue;
+			}
+			if ( $code ) {
+				$html .= esc_html( $line ) . "\n";
+			} elseif ( preg_match( '/^#{1}\s/', $line ) ) {
+				continue; // The modal already shows the plugin name.
+			} elseif ( preg_match( '/^#{2,6}\s+(.+)$/', $line, $m ) ) {
+				$flush();
+				$html .= '<h4>' . $inline( $m[1] ) . '</h4>';
+			} elseif ( preg_match( '/^\s*(?:[-*]|(\d+)\.)\s+(.+)$/', $line, $m ) ) {
+				$type = '' !== $m[1] ? 'ol' : 'ul';
+				if ( $list !== $type ) {
+					$flush();
+					$html .= '<' . $type . '>';
+					$list  = $type;
+				}
+				$html .= '<li>' . $inline( $m[2] ) . '</li>';
+			} elseif ( '' === trim( $line ) ) {
+				$flush();
+			} else {
+				if ( '' !== $list ) {
+					$flush();
+				}
+				$para[] = $inline( trim( $line ) );
+			}
+		}
+		$flush();
+		return $code ? $html . '</code></pre>' : $html;
+	}
+
 	private static function plugin_details( array $item ) {
 		$item     = $item + [ 'description' => '', 'author' => '', 'author_uri' => '', 'requires' => '', 'requires_php' => '' ];
 		$release  = self::release( $item );
@@ -348,6 +417,10 @@ final class JL_WP_Updater {
 		}
 
 		$description  = '<p>' . esc_html( $summary ) . '</p>';
+		$readme       = self::readme_html( $item );
+		if ( '' !== $readme ) {
+			$description .= $readme;
+		}
 		$description .= '<p>' . sprintf(
 			/* translators: 1: source name (GitHub or Gitea), 2: repository link. */
 			esc_html__( 'Installed and updated from %1$s releases at %2$s. Updates are offered through the normal WordPress Updates screen once a newer stable release is published.', 'jl-wp-updater' ),
