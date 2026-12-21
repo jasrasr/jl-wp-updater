@@ -2,7 +2,7 @@
 /**
  * Plugin Name: JL WP Updater
  * Description: Manage GitHub and Gitea release updates for selected WordPress plugins and themes.
- * Version: 1.2.2
+ * Version: 1.2.3
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
