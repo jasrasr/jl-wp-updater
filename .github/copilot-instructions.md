@@ -46,6 +46,9 @@ npm, PHPUnit, or project test/lint configuration.
   native update structures. The hourly cron handler updates the corresponding
   site transients for managed items; the admin `Check now` action refreshes
   them and triggers WordPress update checks.
+- `plugin_information()` handles WordPress' plugin-details modal for managed
+  non-WordPress.org plugins, returning release metadata and the repository
+  package URL so `View details` does not fall through to WordPress.org.
 - Managed selections live in the network-wide
   `jl_wp_updater_managed_v2` option. The updater manages itself, preserves
   legacy selections, and defaults the plugins pack and dark theme to selected
@@ -70,9 +73,11 @@ npm, PHPUnit, or project test/lint configuration.
   `theme:<theme-directory>`. Keep this identity consistent across discovery,
   selections, cron filtering, update offers, and reinstall handling.
 - Repository mappings are for installed plugins only. Adding a mapping makes
-  the plugin a candidate; the administrator must still select it and click
-  `Save managed updates`. The mapped URL must pass the same HTTPS GitHub or
-  allowlisted Gitea validation as an `Update URI`.
+  the plugin a candidate; source repositories can also be added before
+  installation and are exposed through WordPress' plugin-information install
+  flow. Source repository names become sanitized plugin slugs and are matched
+  to the installed directory after installation. Repository URLs must pass the
+  same HTTPS GitHub or allowlisted Gitea validation as an `Update URI`.
 - Release assets must be named after the installed directory and contain one
   top-level directory with the expected main PHP file or `style.css`. The
   embedded version must equal the release version; do not use the repository
