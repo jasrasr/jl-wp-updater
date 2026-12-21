@@ -2,7 +2,7 @@
 /**
  * Plugin Name: JL WP Updater
  * Description: Manage GitHub and Gitea release updates for selected WordPress plugins and themes.
- * Version: 1.2.2
+ * Version: 1.2.3
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Update URI: https://github.com/jasrasr/jl-wp-updater
@@ -155,6 +155,7 @@ final class JL_WP_Updater {
 
 	/** Returns [ host, 'owner/repo' ] for a GitHub or allowlisted Gitea Update URI, or null. */
 	private static function parse_update_uri( string $uri ): ?array {
+		$uri          = (string) preg_replace( '~\.git/?$~i', '', trim( $uri ) );
 		$repo_pattern = '([a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)';
 		if ( preg_match( '~^https://github\.com/' . $repo_pattern . '/?$~D', $uri, $match ) ) {
 			return [ 'github.com', $match[1] ];
@@ -179,6 +180,8 @@ final class JL_WP_Updater {
 		return [
 			'type' => $type, 'file' => $file, 'slug' => $slug, 'entry' => $entry,
 			'host' => $where[0], 'repo' => $where[1], 'name' => $headers['Name'] ?? $slug, 'version' => $headers['Version'] ?? '',
+			'description' => $headers['Description'] ?? '', 'author' => $headers['Author'] ?? '', 'author_uri' => $headers['AuthorURI'] ?? '',
+			'requires' => $headers['RequiresWP'] ?? '', 'requires_php' => $headers['RequiresPHP'] ?? '',
 		];
 	}
 
@@ -285,8 +288,11 @@ final class JL_WP_Updater {
 				if ( ! is_string( $download ) || 0 !== strcasecmp( $download, $package ) || ( $github && 'uploaded' !== ( $asset['state'] ?? '' ) ) ) {
 					continue;
 				}
+				// Use the asset's real URL: Gitea paths are case-sensitive and the asset name may differ in case from the slug.
+				$package   = $download;
 				$published = is_string( $data['published_at'] ?? null ) ? (int) strtotime( $data['published_at'] ) : 0;
-				$offer = [ 'slug' => $slug, 'version' => $version[1], 'url' => $url . '/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true, 'jl_published' => $published, 'jl_checked' => time() ];
+				$offer = [ 'slug' => $slug, 'version' => $version[1], 'url' => $url . '/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true, 'jl_published' => $published, 'jl_checked' => time(),
+						'jl_notes' => is_string( $data['body'] ?? null ) ? substr( $data['body'], 0, 8000 ) : '', 'jl_release_name' => is_string( $data['name'] ?? null ) ? $data['name'] : $tag ];
 				break;
 			}
 		}
@@ -327,38 +333,146 @@ final class JL_WP_Updater {
 		return $result;
 	}
 
+	/** Fetches and lightly formats the repository README for the details modal; cached for an hour, empty on any failure. */
+	private static function readme_html( array $item ): string {
+		$github = 'github.com' === $item['host'];
+		$key    = 'jl_wp_readme_' . md5( $item['host'] . ':' . strtolower( $item['repo'] ) );
+		$text   = get_site_transient( $key );
+		if ( false === $text ) {
+			$url      = $github ? 'https://api.github.com/repos/' . $item['repo'] . '/readme' : 'https://' . $item['host'] . '/api/v1/repos/' . $item['repo'] . '/raw/README.md';
+			$response = wp_safe_remote_get( $url, [
+				'timeout' => 5,
+				'limit_response_size' => 65536,
+				'headers' => [ 'Accept' => $github ? 'application/vnd.github.raw' : 'text/plain' ],
+			] );
+			$text = ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ? substr( (string) wp_remote_retrieve_body( $response ), 0, 6000 ) : '';
+			set_site_transient( $key, $text, '' === $text ? 300 : HOUR_IN_SECONDS );
+		}
+		if ( '' === trim( (string) $text ) ) {
+			return '';
+		}
+
+		$html = '';
+		$list = '';
+		$code = false;
+		$para = [];
+		$flush = static function () use ( &$html, &$list, &$para ) {
+			if ( $para ) {
+				$html .= '<p>' . implode( ' ', $para ) . '</p>';
+				$para = [];
+			}
+			if ( '' !== $list ) {
+				$html .= '</' . $list . '>';
+				$list = '';
+			}
+		};
+		$inline = static fn( string $line ): string => (string) preg_replace( '/`([^`]+)`/', '<code>$1</code>', esc_html( $line ) );
+		foreach ( preg_split( '/\r\n|\r|\n/', (string) $text ) as $line ) {
+			if ( preg_match( '/^\s*```/', $line ) ) {
+				$flush();
+				$html .= $code ? '</code></pre>' : '<pre><code>';
+				$code  = ! $code;
+				continue;
+			}
+			if ( $code ) {
+				$html .= esc_html( $line ) . "\n";
+			} elseif ( preg_match( '/^#{1}\s/', $line ) ) {
+				continue; // The modal already shows the plugin name.
+			} elseif ( preg_match( '/^#{2,6}\s+(.+)$/', $line, $m ) ) {
+				$flush();
+				$html .= '<h4>' . $inline( $m[1] ) . '</h4>';
+			} elseif ( preg_match( '/^\s*(?:[-*]|(\d+)\.)\s+(.+)$/', $line, $m ) ) {
+				$type = '' !== $m[1] ? 'ol' : 'ul';
+				if ( $list !== $type ) {
+					$flush();
+					$html .= '<' . $type . '>';
+					$list  = $type;
+				}
+				$html .= '<li>' . $inline( $m[2] ) . '</li>';
+			} elseif ( '' === trim( $line ) ) {
+				$flush();
+			} else {
+				if ( '' !== $list ) {
+					$flush();
+				}
+				$para[] = $inline( trim( $line ) );
+			}
+		}
+		$flush();
+		return $code ? $html . '</code></pre>' : $html;
+	}
+
 	private static function plugin_details( array $item ) {
-		$release = self::release( $item );
-		$version = is_array( $release ) && isset( $release['version'] ) ? $release['version'] : $item['version'];
+		$item     = $item + [ 'description' => '', 'author' => '', 'author_uri' => '', 'requires' => '', 'requires_php' => '' ];
+		$release  = self::release( $item );
+		$ok       = is_array( $release );
+		$version  = $ok && isset( $release['version'] ) ? $release['version'] : $item['version'];
+		$repo_url = 'https://' . $item['host'] . '/' . $item['repo'];
+		$source   = 'github.com' === $item['host'] ? 'GitHub' : 'Gitea';
+
+		$summary = wp_strip_all_tags( (string) $item['description'] );
+		if ( '' === $summary ) {
+			/* translators: %s: repository name. */
+			$summary = sprintf( __( 'Plugin distributed from the %s repository.', 'jl-wp-updater' ), $item['repo'] );
+		}
+
+		$description  = '<p>' . esc_html( $summary ) . '</p>';
+		$readme       = self::readme_html( $item );
+		if ( '' !== $readme ) {
+			$description .= $readme;
+		}
+		$description .= '<p>' . sprintf(
+			/* translators: 1: source name (GitHub or Gitea), 2: repository link. */
+			esc_html__( 'Installed and updated from %1$s releases at %2$s. Updates are offered through the normal WordPress Updates screen once a newer stable release is published.', 'jl-wp-updater' ),
+			esc_html( $source ),
+			'<a href="' . esc_url( $repo_url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $item['repo'] ) . '</a>'
+		) . '</p>';
+		if ( $ok ) {
+			$description .= '<ul><li>' . sprintf( /* translators: %s: version. */ esc_html__( 'Latest stable release: %s', 'jl-wp-updater' ), esc_html( $version ) ) . '</li>';
+			if ( ! empty( $release['jl_published'] ) ) {
+				$description .= '<li>' . sprintf( /* translators: %s: date. */ esc_html__( 'Published: %s', 'jl-wp-updater' ), esc_html( wp_date( get_option( 'date_format' ), (int) $release['jl_published'] ) ) ) . '</li>';
+			}
+			if ( '' !== $item['version'] ) {
+				$description .= '<li>' . sprintf( /* translators: %s: version. */ esc_html__( 'Installed version: %s', 'jl-wp-updater' ), esc_html( $item['version'] ) ) . '</li>';
+			}
+			$description .= '</ul>';
+		}
+
+		if ( $ok && '' !== trim( (string) ( $release['jl_notes'] ?? '' ) ) ) {
+			$changelog = '<h4>' . esc_html( $release['jl_release_name'] ?: $version ) . '</h4>'
+				. wpautop( esc_html( $release['jl_notes'] ) );
+			$changelog .= '<p><a href="' . esc_url( $release['url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'View full release on the repository', 'jl-wp-updater' ) . '</a></p>';
+		} elseif ( $ok && ! empty( $release['url'] ) ) {
+			$changelog = '<p><a href="' . esc_url( $release['url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'View release notes', 'jl-wp-updater' ) . '</a></p>';
+		} else {
+			$changelog = '<p>' . esc_html__( 'No stable release is currently available.', 'jl-wp-updater' ) . '</p>';
+		}
+
+		$installation = '<ol><li>' . esc_html__( 'Install the plugin from this screen, or upload the release ZIP.', 'jl-wp-updater' )
+			. '</li><li>' . esc_html__( 'Activate it under Plugins.', 'jl-wp-updater' )
+			. '</li><li>' . esc_html__( 'Select it under Tools → JL WP Updater and click Save managed updates to receive future updates.', 'jl-wp-updater' ) . '</li></ol>';
+
+		$author = '' !== $item['author'] ? wp_strip_all_tags( $item['author'] ) : $item['name'];
+		if ( '' !== $item['author_uri'] ) {
+			$author = '<a href="' . esc_url( $item['author_uri'] ) . '">' . esc_html( $author ) . '</a>';
+		}
+
 		return (object) [
 			'name' => $item['name'],
 			'slug' => $item['slug'],
 			'version' => $version,
-			'author' => $item['name'],
-			'homepage' => 'https://' . $item['host'] . '/' . $item['repo'],
-			'short_description' => sprintf(
-				/* translators: %s: repository name. */
-				__( 'Updates for %s from its public release repository.', 'jl-wp-updater' ),
-				$item['repo']
-			),
+			'author' => $author,
+			'homepage' => $repo_url,
+			'short_description' => $summary,
 			'sections' => [
-				'Description' => sprintf(
-					/* translators: %s: repository URL. */
-					__( 'This plugin is updated from %s.', 'jl-wp-updater' ),
-					'https://' . $item['host'] . '/' . $item['repo']
-				),
-				'Changelog' => is_array( $release ) && ! empty( $release['url'] )
-					? sprintf(
-						/* translators: %s: release URL. */
-						__( '<a href="%s" target="_blank" rel="noopener noreferrer">View release notes</a>.', 'jl-wp-updater' ),
-						esc_url( $release['url'] )
-					)
-					: __( 'No stable release is currently available.', 'jl-wp-updater' ),
+				'description' => $description,
+				'installation' => $installation,
+				'changelog' => $changelog,
 			],
-			'download_link' => is_array( $release ) ? ( $release['package'] ?? '' ) : '',
-			'requires' => '6.3',
-			'requires_php' => '7.4',
-			'last_updated' => is_array( $release ) && ! empty( $release['jl_published'] )
+			'download_link' => $ok ? ( $release['package'] ?? '' ) : '',
+			'requires' => '' !== $item['requires'] ? $item['requires'] : '6.3',
+			'requires_php' => '' !== $item['requires_php'] ? $item['requires_php'] : '7.4',
+			'last_updated' => $ok && ! empty( $release['jl_published'] )
 				? gmdate( 'Y-m-d H:i:s', (int) $release['jl_published'] )
 				: '',
 		];
