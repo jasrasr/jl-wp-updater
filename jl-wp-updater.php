@@ -155,6 +155,7 @@ final class JL_WP_Updater {
 
 	/** Returns [ host, 'owner/repo' ] for a GitHub or allowlisted Gitea Update URI, or null. */
 	private static function parse_update_uri( string $uri ): ?array {
+		$uri          = (string) preg_replace( '~\.git/?$~i', '', trim( $uri ) );
 		$repo_pattern = '([a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)';
 		if ( preg_match( '~^https://github\.com/' . $repo_pattern . '/?$~D', $uri, $match ) ) {
 			return [ 'github.com', $match[1] ];
@@ -287,6 +288,8 @@ final class JL_WP_Updater {
 				if ( ! is_string( $download ) || 0 !== strcasecmp( $download, $package ) || ( $github && 'uploaded' !== ( $asset['state'] ?? '' ) ) ) {
 					continue;
 				}
+				// Use the asset's real URL: Gitea paths are case-sensitive and the asset name may differ in case from the slug.
+				$package   = $download;
 				$published = is_string( $data['published_at'] ?? null ) ? (int) strtotime( $data['published_at'] ) : 0;
 				$offer = [ 'slug' => $slug, 'version' => $version[1], 'url' => $url . '/tag/' . $tag, 'package' => $package, 'jl_wp_updater' => true, 'jl_published' => $published, 'jl_checked' => time(),
 						'jl_notes' => is_string( $data['body'] ?? null ) ? substr( $data['body'], 0, 8000 ) : '', 'jl_release_name' => is_string( $data['name'] ?? null ) ? $data['name'] : $tag ];
