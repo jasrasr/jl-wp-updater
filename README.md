@@ -12,6 +12,8 @@ Starting with 1.1.2, a dedicated hourly WP-Cron event checks only managed GitHub
 
 The settings table also shows when each managed release was published and when the updater last looked it up (shown in the site's date and time format; both read “—” when no valid release was found). New versions appear in the normal WordPress plugin or theme update screen. Enable automatic updates there if desired. **Reinstall current version** appears when the installed version matches the published release.
 
+For managed plugins, **View details** in the WordPress Plugins screen shows release information from the configured public repository instead of querying WordPress.org.
+
 ## Gitea support (1.2.0)
 
 An item can also use an HTTPS Gitea repository in its `Update URI`, for example `https://git.jasr.cloud/jasrasr/JL-WP-Today-in-History`. The updater only contacts hostnames on an exact allowlist. The default is `git.jasr.cloud`. To change it, add this to `wp-config.php`, using a comma-separated list of exact hostnames:
@@ -22,9 +24,11 @@ define( 'JL_WP_UPDATER_GITEA_HOSTS', 'git.jasr.cloud' );
 
 Release rules match GitHub: a stable release tagged like `v1.0.0` with a ZIP named after the installed directory. The repository must be public, because lookups are anonymous. Lookups use `/api/v1/repos/<owner>/<repo>/releases/latest`. A rate-limit response (HTTP 429) pauses lookups for that host only. GitHub-hosted items are unaffected.
 
-## Add an installed plugin repository
+## Add a plugin repository
 
-The updater settings page can associate a public GitHub or allowlisted Gitea repository with an installed plugin that does not declare an `Update URI`. Choose the installed plugin and enter its repository URL under **Add an installed plugin repository**. The repository must publish a stable release with a ZIP named after the installed plugin directory, and the ZIP must contain the expected plugin file and matching version.
+The updater settings page can add a public GitHub or allowlisted Gitea repository before the plugin is installed. Enter its URL under **Add a public plugin repository**, then use **View details / Install**. The repository name becomes the plugin slug and must publish a stable release ZIP named after that slug.
+
+After installation, the repository is recognized automatically when the installed plugin directory matches the repository slug and is included in managed update checks. Use **Override an installed plugin repository** only when the repository name differs from the installed directory.
 
 ## Update artwork
 
